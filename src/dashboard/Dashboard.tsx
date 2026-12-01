@@ -10,6 +10,15 @@ import { getGmailSearchUrl } from '../shared/gmail'
 import { STATUS_LABELS } from '../shared/types'
 import type { Application, Status } from '../shared/types'
 
+const STATUS_ORDER: Status[] = [
+  'saved',
+  'applied',
+  'interview',
+  'offer',
+  'rejected',
+  'no_reply',
+]
+
 const cell: React.CSSProperties = {
   padding: '8px 10px',
   borderBottom: '1px solid #ddd',
@@ -38,6 +47,8 @@ export default function Dashboard() {
   const [filter, setFilter] = useState<Status | 'all'>('all')
   const [month, setMonth] = useState('all')
   const [followUpsOnly, setFollowUpsOnly] = useState(false)
+  const [viewMode, setViewMode] = useState<'board' | 'table'>('board')
+  const [draggedAppId, setDraggedAppId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
@@ -97,7 +108,7 @@ export default function Dashboard() {
       .filter(
         (app) =>
           !q ||
-          `${app.role} ${app.company} ${app.source} ${app.notes} ${app.nextAction}`
+          `${app.role} ${app.company} ${app.location} ${app.source} ${app.notes} ${app.nextAction}`
             .toLowerCase()
             .includes(q)
       )
@@ -186,6 +197,18 @@ export default function Dashboard() {
       </section>
 
       <div className="no-print" style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+        <button
+          aria-pressed={viewMode === 'board'}
+          onClick={() => setViewMode('board')}
+        >
+          Board
+        </button>
+        <button
+          aria-pressed={viewMode === 'table'}
+          onClick={() => setViewMode('table')}
+        >
+          Table
+        </button>
         <input
           style={{ flex: 1, padding: 8, minWidth: 200 }}
           placeholder="Search role, company, notes..."
@@ -235,6 +258,116 @@ export default function Dashboard() {
             : 'No applications match these filters.'}
         </p>
       ) : (
+        viewMode === 'board' ? (
+          <div
+            aria-label="Applications by status"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: `repeat(${STATUS_ORDER.length}, minmax(220px, 1fr))`,
+              gap: 12,
+              overflowX: 'auto',
+              paddingBottom: 12,
+              alignItems: 'start',
+            }}
+          >
+            {STATUS_ORDER.map((status) => {
+              const columnApps = visible.filter((app) => app.status === status)
+              return (
+                <section
+                  key={status}
+                  aria-label={`${STATUS_LABELS[status]} applications`}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    if (draggedAppId) void update(draggedAppId, { status })
+                    setDraggedAppId(null)
+                  }}
+                  style={{
+                    background: '#f4f5f8',
+                    borderRadius: 10,
+                    padding: 12,
+                    minHeight: 180,
+                    border: draggedAppId ? '1px dashed #c5c7d0' : '1px solid #e3e5eb',
+                  }}
+                >
+                  <h2 style={{ fontSize: 15, margin: '0 0 12px' }}>
+                    {STATUS_LABELS[status]} <span style={{ color: '#666' }}>({columnApps.length})</span>
+                  </h2>
+                  <div style={{ display: 'grid', gap: 10 }}>
+                    {columnApps.map((app) => (
+                      <article
+                        key={app.id}
+                        draggable
+                        onDragStart={() => setDraggedAppId(app.id)}
+                        onDragEnd={() => setDraggedAppId(null)}
+                        style={{
+                          background: '#fff',
+                          border: '1px solid #e0e2e8',
+                          borderRadius: 8,
+                          padding: 12,
+                          boxShadow: '0 1px 2px #17203312',
+                          cursor: 'grab',
+                        }}
+                      >
+                        <a
+                          href={app.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ fontWeight: 650, color: '#24243a', textDecoration: 'none' }}
+                        >
+                          {app.role}
+                        </a>
+                        <div style={{ marginTop: 4, color: '#505267' }}>
+                          {app.company || 'Company not set'}
+                        </div>
+                        {app.location && (
+                          <div style={{ marginTop: 4, color: '#6b6d7b', fontSize: 13 }}>
+                            {app.location}
+                          </div>
+                        )}
+                        {app.followUpDate && (
+                          <div style={{ marginTop: 10, fontSize: 12 }}>
+                            Follow-up: {app.followUpDate}
+                          </div>
+                        )}
+                        {app.nextAction && (
+                          <div style={{ marginTop: 4, fontSize: 13 }}>{app.nextAction}</div>
+                        )}
+                        <div className="no-print" style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                          <select
+                            aria-label={`Move ${app.role} to status`}
+                            value={app.status}
+                            onChange={(event) =>
+                              void update(app.id, { status: event.target.value as Status })
+                            }
+                          >
+                            {STATUS_ORDER.map((option) => (
+                              <option key={option} value={option}>
+                                {STATUS_LABELS[option]}
+                              </option>
+                            ))}
+                          </select>
+                          {getGmailSearchUrl(app) && (
+                            <a
+                              href={getGmailSearchUrl(app)}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Gmail
+                            </a>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                    {columnApps.length === 0 && (
+                      <p style={{ color: '#777', fontSize: 13 }}>Drop an application here</p>
+                    )}
+                  </div>
+                </section>
+              )
+            })}
+          </div>
+        ) : (
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', minWidth: 1280, borderCollapse: 'collapse' }}>
             <thead>
@@ -243,6 +376,7 @@ export default function Dashboard() {
                 <th style={cell}>Applied</th>
                 <th style={cell}>Role</th>
                 <th style={cell}>Company</th>
+                <th style={cell}>Location</th>
                 <th style={cell}>Source</th>
                 <th style={cell}>Status / history</th>
                 <th style={cell}>Follow-up</th>
@@ -270,6 +404,13 @@ export default function Dashboard() {
                       aria-label={`Company for ${app.role}`}
                       defaultValue={app.company}
                       onBlur={(e) => void update(app.id, { company: e.target.value })}
+                    />
+                  </td>
+                  <td style={cell}>
+                    <input
+                      aria-label={`Location for ${app.role}`}
+                      defaultValue={app.location}
+                      onBlur={(e) => void update(app.id, { location: e.target.value })}
                     />
                   </td>
                   <td style={cell}>{app.source}</td>
@@ -342,6 +483,7 @@ export default function Dashboard() {
             </tbody>
           </table>
         </div>
+        )
       )}
     </div>
   )

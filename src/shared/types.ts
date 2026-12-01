@@ -10,6 +10,7 @@ export interface Application {
   id: string
   role: string
   company: string
+  location: string
   url: string
   source: string
   status: Status

@@ -20,6 +20,7 @@ function normalizeApplication(value: unknown): Application {
     typeof id !== 'string' ||
     typeof role !== 'string' ||
     typeof company !== 'string' ||
+    (value.location !== undefined && typeof value.location !== 'string') ||
     typeof url !== 'string' ||
     typeof source !== 'string' ||
     !isStatus(status) ||
@@ -73,6 +74,7 @@ function normalizeApplication(value: unknown): Application {
     id,
     role,
     company,
+    location: typeof value.location === 'string' ? value.location : '',
     url,
     source,
     status,

@@ -15,8 +15,49 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'An unexpected error occurred.'
 }
 
-function extractJobDetails(): { role: string; company: string } {
-  type Posting = { title?: string; company?: string }
+function extractJobDetails(): { role: string; company: string; location: string } {
+  type Posting = {
+    title?: string
+    company?: string
+    location?: string
+    remote?: boolean
+  }
+
+  const getText = (value: unknown): string =>
+    typeof value === 'string' ? value.trim() : ''
+
+  const getAddressPart = (value: unknown): string => {
+    if (typeof value === 'string') return value.trim()
+    if (typeof value !== 'object' || value === null) return ''
+    return getText((value as Record<string, unknown>).name)
+  }
+
+  const getOrganizationName = (value: unknown): string => {
+    if (typeof value === 'string') return value.trim()
+    if (typeof value !== 'object' || value === null) return ''
+    return getText((value as Record<string, unknown>).name)
+  }
+
+  const getAddress = (value: unknown): string => {
+    if (Array.isArray(value)) {
+      return [...new Set(value.map(getAddress).filter(Boolean))].join(' / ')
+    }
+    if (typeof value !== 'object' || value === null) return getText(value)
+
+    const record = value as Record<string, unknown>
+    const address = record.address
+    if (address !== undefined && address !== value) {
+      const nestedAddress = getAddress(address)
+      if (nestedAddress) return nestedAddress
+    }
+    const parts = [
+      record.addressLocality,
+      record.addressRegion,
+      record.postalCode,
+      record.addressCountry,
+    ].map(getAddressPart).filter(Boolean)
+    return [...new Set(parts)].join(', ')
+  }
 
   const findPosting = (value: unknown): Posting | undefined => {
     if (Array.isArray(value)) {
@@ -32,19 +73,21 @@ function extractJobDetails(): { role: string; company: string } {
           (Array.isArray(type) && type.some((entry) => typeof entry === 'string' && entry.endsWith('JobPosting')))) &&
         typeof record.title === 'string'
       ) {
-        const organization = record.hiringOrganization
         return {
           title: record.title,
-          company:
-            typeof organization === 'object' &&
-            organization !== null &&
-            'name' in organization &&
-            typeof organization.name === 'string'
-              ? organization.name
-              : undefined,
+          company: getOrganizationName(record.hiringOrganization),
+          location: getAddress(record.jobLocation),
+          remote:
+            (typeof record.jobLocationType === 'string' &&
+              record.jobLocationType.toUpperCase().includes('TELECOMMUTE')) ||
+            (Array.isArray(record.jobLocationType) &&
+              record.jobLocationType.some(
+                (item) =>
+                  typeof item === 'string' && item.toUpperCase().includes('TELECOMMUTE')
+              )),
         }
       }
-      return findPosting(record['@graph'])
+      return findPosting(record['@graph']) ?? findPosting(record.mainEntity)
     }
     return undefined
   }
@@ -66,16 +109,35 @@ function extractJobDetails(): { role: string; company: string } {
     document.querySelector('h1')?.textContent?.trim() ||
     meta('meta[property="og:title"]') ||
     document.title
-
+  const company =
+    posting?.company ||
+    document.querySelector('[itemprop="hiringOrganization"] [itemprop="name"]')?.textContent?.trim() ||
+    document.querySelector('[data-testid*="company" i]')?.textContent?.trim() ||
+    document.querySelector('[class*="company-name" i]')?.textContent?.trim() ||
+    meta('meta[name="company"]')
+  const location =
+    posting?.location ||
+    document.querySelector('[itemprop="jobLocation"]')?.textContent?.trim() ||
+    document.querySelector('[data-testid*="location" i]')?.textContent?.trim() ||
+    meta('meta[property="job:location"]') ||
+    meta('meta[name="location"]')
   return {
     role,
-    company: posting?.company || '',
+    company: company ?? '',
+    location: posting?.remote
+      ? location
+        ? /^remote\b/i.test(location)
+          ? location
+          : `Remote · ${location}`
+        : 'Remote'
+      : location ?? '',
   }
 }
 
 export default function Popup() {
   const [role, setRole] = useState('')
   const [company, setCompany] = useState('')
+  const [location, setLocation] = useState('')
   const [url, setUrl] = useState('')
   const [status, setStatus] = useState<Status>('applied')
   const [dateApplied, setDateApplied] = useState(today())
@@ -103,6 +165,7 @@ export default function Popup() {
         if (injection?.result) {
           if (injection.result.role) setRole(injection.result.role)
           if (injection.result.company) setCompany(injection.result.company)
+          if (injection.result.location) setLocation(injection.result.location)
         }
       } catch {
         setMessage('Could not read this page automatically. You can still enter the details.')
@@ -119,6 +182,7 @@ export default function Popup() {
       id,
       role: role.trim(),
       company: company.trim(),
+      location: location.trim(),
       url,
       source: (() => {
         try {
@@ -170,6 +234,7 @@ export default function Popup() {
       <h3 style={{ marginTop: 0 }}>Save application</h3>
       <input style={field} placeholder="Job title" value={role} onChange={(e) => setRole(e.target.value)} />
       <input style={field} placeholder="Company" value={company} onChange={(e) => setCompany(e.target.value)} />
+      <input style={field} placeholder="Location (e.g. Remote, Brussels)" value={location} onChange={(e) => setLocation(e.target.value)} />
       <select style={field} value={status} onChange={(e) => setStatus(e.target.value as Status)}>
         <option value="saved">Saved (not applied yet)</option>
         <option value="applied">Applied</option>

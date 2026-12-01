@@ -4,9 +4,9 @@ A local-first Chrome extension for saving job listings, tracking application pro
 
 ## Features
 
-- Save a job from the current page with best-effort title and company extraction. All details remain editable.
+- Save a job from the current page with best-effort title, company, and location extraction. All details remain editable.
 - Track saved and applied dates, status changes, follow-up dates, next actions, and notes.
-- Search and filter applications, see follow-ups due in the next seven days, and edit records in the dashboard.
+- Search and filter applications, see follow-ups due in the next seven days, and manage applications in a Kanban board or editable table.
 - Open a Gmail search for an application's company and role without granting the extension inbox access.
 - Export the filtered list as CSV, create a JSON backup, or merge records from a backup.
 
