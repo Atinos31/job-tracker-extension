@@ -1,22 +1,10 @@
 import type { Application } from './types'
-import { STATUS_LABELS } from './types'
+import { csvHeaders, statusLabel } from './i18n'
 
 const esc = (v: string) => `"${v.replace(/"/g, '""')}"`
 
 export function downloadCsv(apps: Application[], filename: string) {
-  const header = [
-    'Date saved',
-    'Date applied',
-    'Role',
-    'Company',
-    'Location',
-    'Source',
-    'Status',
-    'Follow-up date',
-    'Next action',
-    'URL',
-    'Notes',
-  ]
+  const header = csvHeaders()
   const rows = apps.map((a) =>
     [
       a.dateSaved,
@@ -25,7 +13,7 @@ export function downloadCsv(apps: Application[], filename: string) {
       a.company,
       a.location,
       a.source,
-      STATUS_LABELS[a.status],
+      statusLabel(a.status),
       a.followUpDate,
       a.nextAction,
       a.url,

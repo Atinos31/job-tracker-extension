@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import { addApplication } from '../shared/storage'
+import { extractJobDetails } from '../shared/jobExtraction'
+import { statusLabel, t, useLanguagePreference } from '../shared/i18n'
+import LanguagePicker from '../shared/LanguagePicker'
 import type { Application, Status } from '../shared/types'
 
 const today = () => new Date().toLocaleDateString('sv-SE')
@@ -12,129 +15,11 @@ const field: React.CSSProperties = {
 }
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'An unexpected error occurred.'
-}
-
-function extractJobDetails(): { role: string; company: string; location: string } {
-  type Posting = {
-    title?: string
-    company?: string
-    location?: string
-    remote?: boolean
-  }
-
-  const getText = (value: unknown): string =>
-    typeof value === 'string' ? value.trim() : ''
-
-  const getAddressPart = (value: unknown): string => {
-    if (typeof value === 'string') return value.trim()
-    if (typeof value !== 'object' || value === null) return ''
-    return getText((value as Record<string, unknown>).name)
-  }
-
-  const getOrganizationName = (value: unknown): string => {
-    if (typeof value === 'string') return value.trim()
-    if (typeof value !== 'object' || value === null) return ''
-    return getText((value as Record<string, unknown>).name)
-  }
-
-  const getAddress = (value: unknown): string => {
-    if (Array.isArray(value)) {
-      return [...new Set(value.map(getAddress).filter(Boolean))].join(' / ')
-    }
-    if (typeof value !== 'object' || value === null) return getText(value)
-
-    const record = value as Record<string, unknown>
-    const address = record.address
-    if (address !== undefined && address !== value) {
-      const nestedAddress = getAddress(address)
-      if (nestedAddress) return nestedAddress
-    }
-    const parts = [
-      record.addressLocality,
-      record.addressRegion,
-      record.postalCode,
-      record.addressCountry,
-    ].map(getAddressPart).filter(Boolean)
-    return [...new Set(parts)].join(', ')
-  }
-
-  const findPosting = (value: unknown): Posting | undefined => {
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        const found = findPosting(item)
-        if (found) return found
-      }
-    } else if (typeof value === 'object' && value !== null) {
-      const record = value as Record<string, unknown>
-      const type = record['@type']
-      if (
-        ((typeof type === 'string' && type.endsWith('JobPosting')) ||
-          (Array.isArray(type) && type.some((entry) => typeof entry === 'string' && entry.endsWith('JobPosting')))) &&
-        typeof record.title === 'string'
-      ) {
-        return {
-          title: record.title,
-          company: getOrganizationName(record.hiringOrganization),
-          location: getAddress(record.jobLocation),
-          remote:
-            (typeof record.jobLocationType === 'string' &&
-              record.jobLocationType.toUpperCase().includes('TELECOMMUTE')) ||
-            (Array.isArray(record.jobLocationType) &&
-              record.jobLocationType.some(
-                (item) =>
-                  typeof item === 'string' && item.toUpperCase().includes('TELECOMMUTE')
-              )),
-        }
-      }
-      return findPosting(record['@graph']) ?? findPosting(record.mainEntity)
-    }
-    return undefined
-  }
-
-  let posting: Posting | undefined
-  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
-    try {
-      posting = findPosting(JSON.parse(script.textContent ?? '') as unknown)
-    } catch {
-      continue
-    }
-    if (posting) break
-  }
-
-  const meta = (selector: string) =>
-    document.querySelector<HTMLMetaElement>(selector)?.content?.trim() ?? ''
-  const role =
-    posting?.title ||
-    document.querySelector('h1')?.textContent?.trim() ||
-    meta('meta[property="og:title"]') ||
-    document.title
-  const company =
-    posting?.company ||
-    document.querySelector('[itemprop="hiringOrganization"] [itemprop="name"]')?.textContent?.trim() ||
-    document.querySelector('[data-testid*="company" i]')?.textContent?.trim() ||
-    document.querySelector('[class*="company-name" i]')?.textContent?.trim() ||
-    meta('meta[name="company"]')
-  const location =
-    posting?.location ||
-    document.querySelector('[itemprop="jobLocation"]')?.textContent?.trim() ||
-    document.querySelector('[data-testid*="location" i]')?.textContent?.trim() ||
-    meta('meta[property="job:location"]') ||
-    meta('meta[name="location"]')
-  return {
-    role,
-    company: company ?? '',
-    location: posting?.remote
-      ? location
-        ? /^remote\b/i.test(location)
-          ? location
-          : `Remote · ${location}`
-        : 'Remote'
-      : location ?? '',
-  }
+  return error instanceof Error ? error.message : t('unexpectedError')
 }
 
 export default function Popup() {
+  const { locale, error: languageError, changeLanguage } = useLanguagePreference()
   const [role, setRole] = useState('')
   const [company, setCompany] = useState('')
   const [location, setLocation] = useState('')
@@ -151,24 +36,45 @@ export default function Popup() {
   const [id] = useState(() => crypto.randomUUID())
 
   useEffect(() => {
+    document.documentElement.lang = locale
+    document.title = t('popupTitle')
+  }, [locale])
+
+  useEffect(() => {
     async function loadTab() {
       try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
         setRole(tab?.title ?? '')
         setUrl(tab?.url ?? '')
-        if (tab?.id === undefined) return
+        if (tab?.id === undefined) {
+          console.warn('Job Tracker could not identify the active tab for job details.')
+          return
+        }
+
+        const permissions = chrome.runtime.getManifest().permissions ?? []
+        if (!permissions.includes('scripting') || !chrome.scripting?.executeScript) {
+          console.warn(
+            !permissions.includes('scripting')
+              ? 'Job Tracker is missing the scripting permission. Rebuild and reload the extension.'
+              : 'Chrome did not provide the scripting API to Job Tracker. Reload the extension and confirm the current dist folder is loaded.'
+          )
+          return
+        }
 
         const [injection] = await chrome.scripting.executeScript({
           target: { tabId: tab.id },
           func: extractJobDetails,
         })
-        if (injection?.result) {
-          if (injection.result.role) setRole(injection.result.role)
-          if (injection.result.company) setCompany(injection.result.company)
-          if (injection.result.location) setLocation(injection.result.location)
+        const extracted = injection?.result
+        if (!extracted) {
+          console.warn('Job Tracker page extraction returned no details.')
+          return
         }
-      } catch {
-        setMessage('Could not read this page automatically. You can still enter the details.')
+        if (extracted.role) setRole(extracted.role)
+        if (extracted.company) setCompany(extracted.company)
+        if (extracted.location) setLocation(extracted.location)
+      } catch (reason) {
+        console.warn('Job Tracker could not read details from the active page.', reason)
       }
     }
 
@@ -204,13 +110,13 @@ export default function Popup() {
       const existing = await addApplication(application, allowDuplicate)
       if (existing) {
         setDuplicate(true)
-        setMessage(`A similar application already exists: ${existing.role} at ${existing.company}.`)
+        setMessage(t('duplicateApplication', existing.role, existing.company))
       } else {
         setSaved(true)
         setDuplicate(false)
       }
     } catch (reason) {
-      setMessage(`Could not save this application: ${getErrorMessage(reason)}`)
+      setMessage(t('errorSave', getErrorMessage(reason)))
     } finally {
       setSaving(false)
     }
@@ -223,53 +129,74 @@ export default function Popup() {
   if (saved) {
     return (
       <div style={{ padding: 12 }}>
-        <h3>Saved</h3>
-        <button onClick={openDashboard}>Open dashboard</button>
+        <LanguagePicker locale={locale} error={languageError} onChange={changeLanguage} />
+        <h3>{t('saved')}</h3>
+        <button onClick={openDashboard}>{t('openDashboard')}</button>
       </div>
     )
   }
 
   return (
     <div style={{ padding: 12, fontFamily: 'sans-serif', fontSize: 14 }}>
-      <h3 style={{ marginTop: 0 }}>Save application</h3>
-      <input style={field} placeholder="Job title" value={role} onChange={(e) => setRole(e.target.value)} />
-      <input style={field} placeholder="Company" value={company} onChange={(e) => setCompany(e.target.value)} />
-      <input style={field} placeholder="Location (e.g. Remote, Brussels)" value={location} onChange={(e) => setLocation(e.target.value)} />
+      <LanguagePicker locale={locale} error={languageError} onChange={changeLanguage} />
+      <h3 style={{ marginTop: 0 }}>{t('popupTitle')}</h3>
+      <input style={field} placeholder={t('jobTitle')} value={role} onChange={(e) => setRole(e.target.value)} />
+      <section
+        aria-label={t('capturedDetails')}
+        style={{
+          margin: '12px 0',
+          padding: 10,
+          borderRadius: 6,
+          background: '#f5f6fa',
+        }}
+      >
+        <div style={{ marginBottom: 6 }}>
+          <strong>{t('company')}:</strong> {company || t('notDetected')}
+        </div>
+        <div>
+          <strong>{t('location')}:</strong> {location || t('notDetected')}
+        </div>
+      </section>
+      <small style={{ display: 'block', marginBottom: 8, color: '#666' }}>
+        {t('companyLocationOptional')}
+      </small>
       <select style={field} value={status} onChange={(e) => setStatus(e.target.value as Status)}>
-        <option value="saved">Saved (not applied yet)</option>
-        <option value="applied">Applied</option>
-        <option value="interview">Interview</option>
-        <option value="offer">Offer</option>
-        <option value="rejected">Rejected</option>
-        <option value="no_reply">No reply</option>
+        <option value="saved">{t('statusSavedOption')}</option>
+        <option value="applied">{statusLabel('applied')}</option>
+        <option value="interview">{statusLabel('interview')}</option>
+        <option value="offer">{statusLabel('offer')}</option>
+        <option value="rejected">{statusLabel('rejected')}</option>
+        <option value="no_reply">{statusLabel('no_reply')}</option>
       </select>
       {status !== 'saved' && (
         <label style={{ display: 'block' }}>
-          Date applied
+          {t('dateApplied')}
           <input style={field} type="date" value={dateApplied} onChange={(e) => setDateApplied(e.target.value)} />
         </label>
       )}
       <label style={{ display: 'block' }}>
-        Follow-up date
+        {t('followUpDate')}
         <input style={field} type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} />
       </label>
       <input
         style={field}
-        placeholder="Next action (e.g. email recruiter)"
+        placeholder={t('nextActionPlaceholder')}
         value={nextAction}
         onChange={(e) => setNextAction(e.target.value)}
       />
-      <textarea style={field} placeholder="Notes (contact, salary, next step...)" value={notes} onChange={(e) => setNotes(e.target.value)} />
-      {message && <p role="status">{message}</p>}
+      <textarea style={field} placeholder={t('notesPlaceholder')} value={notes} onChange={(e) => setNotes(e.target.value)} />
+      {message && (
+        <p role="status">{message}</p>
+      )}
       <button onClick={() => void save()} disabled={!role.trim() || saving}>
-        {saving ? 'Saving…' : 'Save'}
+        {saving ? t('saving') : t('save')}
       </button>{' '}
       {duplicate && (
         <button onClick={() => void save(true)} disabled={saving}>
-          Save duplicate anyway
+          {t('saveDuplicateAnyway')}
         </button>
       )}{' '}
-      <button onClick={openDashboard}>Dashboard</button>
+      <button onClick={openDashboard}>{t('dashboard')}</button>
     </div>
   )
 }

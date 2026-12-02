@@ -90,6 +90,7 @@ function normalizeApplication(value: unknown): Application {
 function canonicalUrl(url: string): string {
   try {
     const parsed = new URL(url)
+    parsed.hash = ''
     for (const key of [...parsed.searchParams.keys()]) {
       const normalizedKey = key.toLowerCase()
       if (
